@@ -9,7 +9,22 @@ function FigureRefView({ node, updateAttributes, selected }: NodeViewProps) {
   const url = node.attrs.url as string
   const width = node.attrs.width as number
   const wrapperRef = useRef<HTMLElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
   const [dragging, setDragging] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState(label)
+
+  function beginEdit() {
+    setDraft(label)
+    setEditing(true)
+    setTimeout(() => inputRef.current?.select(), 0)
+  }
+
+  function commitEdit() {
+    const next = draft.trim()
+    if (next && next !== label) updateAttributes({ label: next })
+    setEditing(false)
+  }
 
   function startResize(e: React.MouseEvent) {
     e.preventDefault()
@@ -54,10 +69,33 @@ function FigureRefView({ node, updateAttributes, selected }: NodeViewProps) {
       ) : (
         <span className="figure-missing">[{label} — 이미지 없음]</span>
       )}
-      <span className="figure-node-caption">
-        {label}
-        <span className="figure-node-pct">{width}%</span>
-      </span>
+
+      {editing ? (
+        <input
+          ref={inputRef}
+          className="figure-node-input"
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commitEdit}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              commitEdit()
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              setEditing(false)
+            }
+            e.stopPropagation()
+          }}
+          autoFocus
+        />
+      ) : (
+        <span className="figure-node-caption" onClick={beginEdit} title="클릭해서 설명 수정">
+          {label}
+          <span className="figure-node-pct">{width}%</span>
+        </span>
+      )}
+
       <span
         className="figure-node-handle"
         onMouseDown={startResize}

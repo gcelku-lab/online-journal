@@ -278,6 +278,29 @@ textarea:focus {
   outline-offset: 1px;
 }
 
+.figure-node-caption {
+  cursor: text;
+  border-radius: 3px;
+  padding: 1px 3px;
+  margin-left: -3px;
+}
+
+.figure-node-caption:hover {
+  background: var(--surface);
+}
+
+.figure-node-input {
+  display: block;
+  width: 100%;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 1px 3px;
+  margin-top: 4px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  color: var(--text);
+}
+
 .figure-node-pct {
   margin-left: 6px;
   opacity: 0;

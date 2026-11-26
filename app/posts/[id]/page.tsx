@@ -6,6 +6,7 @@ import AuthorList from '@/components/AuthorList'
 import { fetchPostTagIds, fetchAllTags } from '@/lib/tags/query'
 import { fetchComments } from '@/lib/comments/query'
 import CommentSection from '@/components/CommentSection'
+import DeletePostButton from '@/components/DeletePostButton'
 
 export default async function PostPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
@@ -121,9 +122,12 @@ export default async function PostPage({ params }: { params: Promise<{ id: strin
             정리: {profile?.display_name ?? '알 수 없음'} · {new Date(post.updated_at).toLocaleDateString('ko-KR')}
           </span>
           {isAuthor && (
-            <Link href={`/posts/${post.id}/edit`} style={{ color: 'var(--accent)' }}>
-              수정하기
-            </Link>
+            <>
+              <Link href={`/posts/${post.id}/edit`} style={{ color: 'var(--accent)' }}>
+                수정하기
+              </Link>
+              <DeletePostButton postId={post.id} />
+            </>
           )}
         </div>
       </div>

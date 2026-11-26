@@ -33,11 +33,13 @@ export default function RichEditor({
   content,
   onChange,
   figureMap,
+  onImageDrop,
   ref,
 }: {
   content: string
   onChange: (html: string) => void
   figureMap: FigureMap
+  onImageDrop?: (file: File) => void | Promise<void>
   ref?: React.Ref<RichEditorHandle>
 }) {
   const editor = useEditor({
@@ -46,6 +48,24 @@ export default function RichEditor({
     content: convertLegacyFigures(content, figureMap),
     editorProps: {
       attributes: { class: 'rich-editor' },
+      handleDrop(_view, event) {
+        const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+          f.type.startsWith('image/')
+        )
+        if (files.length === 0 || !onImageDrop) return false
+        event.preventDefault()
+        files.forEach((f) => onImageDrop(f))
+        return true
+      },
+      handlePaste(_view, event) {
+        const files = Array.from(event.clipboardData?.files ?? []).filter((f) =>
+          f.type.startsWith('image/')
+        )
+        if (files.length === 0 || !onImageDrop) return false
+        event.preventDefault()
+        files.forEach((f) => onImageDrop(f))
+        return true
+      },
     },
     onUpdate: ({ editor }) => {
       onChange(editor.getHTML())

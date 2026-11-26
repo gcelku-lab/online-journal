@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
         Bucket: process.env.R2_BUCKET_NAME,
         Key: key,
         Body: buffer,
-        ContentType: 'image/png',
+        ContentType: file.type || 'image/png',
       })
     )
 

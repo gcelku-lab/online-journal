@@ -11,6 +11,7 @@ import RichEditor, { type RichEditorHandle} from './RichEditor'
 import TagEditor from './TagEditor'
 import type { Tag } from '@/lib/tags/match'
 import { convertLegacyFigures, type FigureMap } from '@/lib/figures/legacy'
+import { ReactJsxRuntime } from 'next/dist/server/route-modules/app-page/vendored/rsc/entrypoints'
 
 type Post = {
   id: string
@@ -69,6 +70,7 @@ export default function PostEditor({
   const [publishing, setPublishing] = useState(false)
   const [cropLabel, setCropLabel] = useState<string | null>(null)
   const [newFigureLabel, setNewFigureLabel] = useState('')
+  const [uploading, setUploading] = useState(false)
   const [pdfPageNum, setPdfPageNum] = useState(1)
   const [pdfNumPages, setPdfNumPages] = useState(0)
   const [pageCanvas, setPageCanvas] = useState<HTMLCanvasElement | null>(null)
@@ -234,6 +236,110 @@ export default function PostEditor({
     setNewFigureLabel('')
   }
 
+  async function uploadImageFile(file: File, label?: string): Promise<{ url: string; label: string } | null> {
+    if (!file.type.startsWith('image/')) {
+      alert('이미지 파일만 올릴 수 있습니다.')
+      return null
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      alert('10MB 이하의 이미지만 올릴 수 있습니다.')
+      return null
+    }
+
+    setUploading(true)
+    try {
+      const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? 'png').toLowerCase()
+      const key = `uploads/${post.id}/${Date.now()}.${ext}`
+
+      const formData = new FormData()
+      formData.append('file', file)
+      formData.append('key', key)
+
+      const res = await fetch('/api/upload-figure', { method: 'POST', body: formData })
+      if (!res.ok) {
+        console.error('이미지 업로드 실패:', res.status, await res.text())
+        alert('이미지 업로드에 실패했습니다. 콘솔을 확인해주세요.')
+        return null
+      }
+
+      const data = await res.json()
+      const finalLabel = (label ?? file.name.replace(/\.[^.]+$/, '')).trim() || '이미지'
+      return { url: data.url, label: finalLabel }
+    } catch (err) {
+      console.error('이미지 업로드 중 오류:', err)
+      alert('이미지 업로드에 실패했습니다.')
+      return null
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  /** 버튼으로 올릴 때 — 설명을 물어본다 */
+  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+
+    const result = await uploadImageFile(file)
+    if (result) editorRef.current?.insertFigure(result.label, result.url)
+  }
+
+  /** 드래그앤드롭·붙여넣기로 올릴 때 — 설명은 파일명으로 */
+  async function handleEditorImageDrop(file: File) {
+    const result = await uploadImageFile(file)
+    if (result) editorRef.current?.insertFigure(result.label, result.url)
+  }
+
+  async function cleanupUnusedFigures(html: string) {
+    const usedUrls = new Set(
+      [...html.matchAll(/data-url="([^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'))
+    )
+    const usedLabels = new Set(
+      [...html.matchAll(/data-label="([^"]*)"/g)].map((m) =>
+        m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').toLowerCase()
+      )
+    )
+
+    // 크롭 figure 중 본문에 없는 것
+    const orphanUrls: string[] = []
+    const orphanLabels: string[] = []
+
+    for (const f of figureList) {
+      if (usedUrls.has(f.image_url) || usedLabels.has(f.label.toLowerCase())) continue
+      orphanUrls.push(f.image_url)
+      orphanLabels.push(f.label)
+    }
+
+    if (orphanLabels.length > 0 && doi.trim()) {
+      const { error } = await supabase
+        .from('figures')
+        .delete()
+        .eq('doi', doi.trim())
+        .in('label', orphanLabels)
+      if (error) {
+        console.error('figure 레코드 삭제 실패:', error.message, error.code)
+      }
+    }
+
+    try {
+      await fetch('/api/delete-figure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          urls: orphanUrls,
+          prefix: `uploads/${post.id}/`,
+          keepUrls: [...usedUrls],
+        }),
+      })
+    } catch (err) {
+      console.error('파일 정리 요청 실패:', err)
+    }
+
+    if (orphanLabels.length > 0) {
+      setFigureList((prev) => prev.filter((f) => !orphanLabels.includes(f.label)))
+    }
+  }
+
   async function handlePublish() {
     if (debounceRef.current) clearTimeout(debounceRef.current)
 
@@ -242,6 +348,7 @@ export default function PostEditor({
       return
     }
     setPublishing(true)
+    await cleanupUnusedFigures(content)
 
     const { data, error } = await supabase
       .from('posts')
@@ -449,7 +556,39 @@ export default function PostEditor({
         </p>
       </div>
 
-      <RichEditor ref={editorRef} content={content} onChange={setContent} figureMap={figureMap} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+        <label
+          style={{
+            fontSize: 13,
+            padding: '5px 12px',
+            border: '1px solid var(--border-strong)',
+            borderRadius: 'var(--radius)',
+            background: '#fff',
+            cursor: uploading ? 'default' : 'pointer',
+            opacity: uploading ? 0.5 : 1,
+          }}
+        >
+          {uploading ? '업로드 중...' : '이미지 올리기'}
+          <input
+            type="file"
+            accept="image/*"
+            onChange={handleImageUpload}
+            disabled={uploading}
+            style={{ display: 'none' }}
+          />
+        </label>
+        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+          드래그&드롭, Ctrl+V 가능. 설명은 이미지 아래를 클릭해 수정하세요.
+        </span>
+      </div>
+
+      <RichEditor
+        ref={editorRef}
+        content={content}
+        onChange={setContent}
+        figureMap={figureMap}
+        onImageDrop={handleEditorImageDrop}
+      />
 
       {cropLabel && pageCanvas && (
         <FigureCropper

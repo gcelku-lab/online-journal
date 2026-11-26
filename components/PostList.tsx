@@ -46,19 +46,35 @@ export default function PostList({
 
     setDeleting(true)
     const ids = [...selected]
-    const { data, error } = await supabase.from('posts').delete().in('id', ids).select('id')
-    setDeleting(false)
 
-    if (error) {
-      console.error('삭제 실패:', error.message, error.code, error.details)
-      alert('삭제에 실패했습니다. 콘솔을 확인해주세요.')
+    let deletedIds = new Set<string>()
+    try {
+      const res = await fetch('/api/delete-post', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      })
+
+      if (!res.ok) {
+        console.error('삭제 실패:', res.status, await res.text())
+        alert('삭제에 실패했습니다. 콘솔을 확인해주세요.')
+        setDeleting(false)
+        return
+      }
+
+      const data = await res.json()
+      deletedIds = new Set<string>(data.deleted ?? [])
+    } catch (err) {
+      console.error('삭제 요청 실패:', err)
+      alert('삭제에 실패했습니다.')
+      setDeleting(false)
       return
     }
+    setDeleting(false)
 
-    const deletedIds = new Set((data ?? []).map((d) => d.id as string))
     if (deletedIds.size !== ids.length) {
       console.error('일부 삭제 실패: 요청', ids.length, '실제 삭제', deletedIds.size)
-      alert('일부 글은 삭제되지 않았습니다 (권한 문제로 보입니다). 콘솔을 확인해주세요.')
+      alert('일부 글은 삭제되지 않았습니다 (권한 문제로 보입니다).')
     }
 
     setItems((prev) => prev.filter((p) => !deletedIds.has(p.id)))
