@@ -21,16 +21,11 @@ export default async function UserProfilePage({
   const sp = await searchParams
   const page = Math.max(1, parseInt(sp.page ?? '1', 10) || 1)
 
-  const stats = await fetchProfileStats(id)
+  const [stats, { posts, total }] = await Promise.all([
+    fetchProfileStats(id),
+    fetchPosts({ authorId: id, keyword: sp.q, sort: 'recent', page, perPage: PER_PAGE }),
+  ])
   if (!stats) notFound()
-
-  const { posts, total } = await fetchPosts({
-    authorId: id,
-    keyword: sp.q,
-    sort: 'recent',
-    page,
-    perPage: PER_PAGE,
-  })
 
   return (
     <main style={{ maxWidth: 760, margin: '32px auto 80px', padding: '0 20px' }}>

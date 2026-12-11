@@ -7,7 +7,10 @@ import { fetchPosts } from '@/lib/posts/query'
 
 export default async function Home() {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const [{ data: { user } }, { posts: recent }] = await Promise.all([
+    supabase.auth.getUser(),
+    fetchPosts({ sort: 'recent', page: 1, perPage: 5 }),
+  ])
 
   let displayName = null
   if (user) {
@@ -18,8 +21,6 @@ export default async function Home() {
       .single()
     displayName = profile?.display_name
   }
-
-  const { posts: recent } = await fetchPosts({ sort: 'recent', page: 1, perPage: 5 })
 
   return (
     <main style={{ maxWidth: 760, margin: '40px auto 80px', padding: '0 20px' }}>

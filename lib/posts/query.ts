@@ -1,4 +1,6 @@
+import { unstable_cache } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createPublicClient } from '@/lib/supabase/public'
 
 export type SortKey = 'recent' | 'citation' | 'pubdate' | 'oldest'
 
@@ -110,26 +112,24 @@ export async function fetchPosts(filters: PostFilters = {}): Promise<PostPage> {
   if (posts.length === 0) return { posts: [], total }
 
   const authorIds = [...new Set(posts.map((p) => p.author_id as string))]
+  const postIds = posts.map((p) => p.id as string)
   const nameById = new Map<string, string>()
+  const tagsByPost = new Map<string, { id: string; canonical_name: string }[]>()
 
-  const { data: profiles, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, display_name')
-    .in('id', authorIds)
+  // 작성자 이름과 태그를 "동시에" 가져온다 (예전에는 하나 끝나고 다음 것을 가져왔음)
+  const [
+    { data: profiles, error: profileError },
+    { data: tagRows, error: tagRowErr },
+  ] = await Promise.all([
+    supabase.from('profiles').select('id, display_name').in('id', authorIds),
+    supabase.from('post_tags').select('post_id, tags(id, canonical_name)').in('post_id', postIds),
+  ])
 
   if (profileError) {
     console.error('프로필 조회 실패:', profileError.message, profileError.code)
   } else {
     for (const p of profiles ?? []) nameById.set(p.id, p.display_name)
   }
-
-  const postIds = posts.map((p) => p.id as string)
-  const tagsByPost = new Map<string, { id: string; canonical_name: string }[]>()
-
-  const { data: tagRows, error: tagRowErr } = await supabase
-    .from('post_tags')
-    .select('post_id, tags(id, canonical_name)')
-    .in('post_id', postIds)
 
   if (tagRowErr) {
     console.error('게시물 태그 조회 실패:', tagRowErr.message, tagRowErr.code)
@@ -154,19 +154,30 @@ export async function fetchPosts(filters: PostFilters = {}): Promise<PostPage> {
   return { posts: result, total }
 }
 
-export async function fetchJournals(): Promise<string[]> {
-  const supabase = await createClient()
-  const { data, error } = await supabase
-    .from('posts')
-    .select('journal')
-    .eq('status', 'published')
-    .not('journal', 'is', null)
+/** 게시된 글의 저널 이름 목록 (필터 칸에 쓰임). 5분 동안 저장해 두고 다시 쓴다 */
+const loadJournals = unstable_cache(
+  async (): Promise<string[]> => {
+    const supabase = createPublicClient()
+    const { data, error } = await supabase
+      .from('posts')
+      .select('journal')
+      .eq('status', 'published')
+      .not('journal', 'is', null)
 
-  if (error) {
-    console.error('저널 목록 조회 실패:', error.message, error.code)
+    if (error) throw new Error(`${error.message} (${error.code})`)
+
+    const set = new Set((data ?? []).map((r) => r.journal as string).filter(Boolean))
+    return [...set].sort()
+  },
+  ['journal-list'],
+  { revalidate: 300 }
+)
+
+export async function fetchJournals(): Promise<string[]> {
+  try {
+    return await loadJournals()
+  } catch (err) {
+    console.error('저널 목록 조회 실패:', err)
     return []
   }
-
-  const set = new Set((data ?? []).map((r) => r.journal as string).filter(Boolean))
-  return [...set].sort()
 }

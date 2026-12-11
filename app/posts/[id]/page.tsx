@@ -8,36 +8,42 @@ import { fetchComments } from '@/lib/comments/query'
 import CommentSection from '@/components/CommentSection'
 import DeletePostButton from '@/components/DeletePostButton'
 
+async function fetchFigures(doi: string | null): Promise<{ label: string; image_url: string }[]> {
+  if (!doi) return []
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('figures')
+    .select('label, image_url')
+    .eq('doi', doi)
+  if (error) {
+    console.error('figure 조회 실패:', error.message, error.code)
+    return []
+  }
+  return data ?? []
+}
+
 export default async function PostPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   const supabase = await createClient()
 
-  const { data: { user } } = await supabase.auth.getUser()
-  const { data: post } = await supabase.from('posts').select('*').eq('id', id).single()
+  // 1차: 로그인 확인 + 글 본문 + 태그 + 댓글을 동시에 가져온다
+  const [{ data: { user } }, { data: post }, tagIds, allTags, comments] = await Promise.all([
+    supabase.auth.getUser(),
+    supabase.from('posts').select('*').eq('id', id).single(),
+    fetchPostTagIds(id),
+    fetchAllTags(),
+    fetchComments(id),
+  ])
 
   if (!post) notFound()
   if (post.status !== 'published' && post.author_id !== user?.id) notFound()
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('display_name')
-    .eq('id', post.author_id)
-    .single()
+  // 2차: 글을 알아야 가져올 수 있는 작성자 이름 + figure를 동시에 가져온다
+  const [{ data: profile }, figures] = await Promise.all([
+    supabase.from('profiles').select('display_name').eq('id', post.author_id).single(),
+    fetchFigures(post.doi),
+  ])
 
-  let figures: { label: string; image_url: string }[] = []
-  if (post.doi) {
-    const { data: figData, error: figError } = await supabase
-      .from('figures')
-      .select('label, image_url')
-      .eq('doi', post.doi)
-    if (figError) {
-      console.error('figure 조회 실패:', figError.message, figError.code)
-    } else {
-      figures = figData ?? []
-    }
-  }
-
-  const [tagIds, allTags, comments] = await Promise.all([fetchPostTagIds(id), fetchAllTags(), fetchComments(id),])
   const postTags = allTags.filter((t) => tagIds.includes(t.id))
 
   const isAuthor = user?.id === post.author_id

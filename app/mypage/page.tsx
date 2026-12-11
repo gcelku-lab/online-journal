@@ -11,13 +11,10 @@ export default async function MyPage() {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login')
 
-  const stats = await fetchProfileStats(user.id)
-  const { posts: allPosts } = await fetchPosts({
-    authorId: user.id,
-    includeDrafts: true,
-    sort: 'recent',
-    perPage: 200,
-  })
+  const [stats, { posts: allPosts }] = await Promise.all([
+    fetchProfileStats(user.id),
+    fetchPosts({ authorId: user.id, includeDrafts: true, sort: 'recent', perPage: 200}),
+  ])
 
   const published = allPosts.filter((p) => p.status === 'published')
   const drafts = allPosts.filter((p) => p.status === 'draft')

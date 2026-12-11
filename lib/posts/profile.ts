@@ -12,22 +12,17 @@ export type ProfileStats = {
 export async function fetchProfileStats(authorId: string): Promise<ProfileStats | null> {
   const supabase = await createClient()
 
-  const { data: profile, error } = await supabase
-    .from('profiles')
-    .select('display_name')
-    .eq('id', authorId)
-    .single()
+  // 이름, 글 목록, 다독왕 횟수를 동시에 가져온다
+  const [{ data: profile, error }, { posts: published, total }, monthlyWins] = await Promise.all([
+    supabase.from('profiles').select('display_name').eq('id', authorId).single(),
+    fetchPosts({ authorId, sort: 'recent', perPage: 200 }),
+    fetchMonthlyWinCount(authorId),
+  ])
 
   if (error || !profile) {
     console.error('프로필 조회 실패:', error?.message, error?.code, error?.details)
     return null
   }
-
-  const { posts: published, total } = await fetchPosts({
-    authorId,
-    sort: 'recent',
-    perPage: 200,
-  })
 
   const journalCounts = new Map<string, number>()
   for (const p of published) {
@@ -35,8 +30,6 @@ export async function fetchProfileStats(authorId: string): Promise<ProfileStats 
     journalCounts.set(p.journal, (journalCounts.get(p.journal) ?? 0) + 1)
   }
   const topJournals = [...journalCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
-
-  const monthlyWins = await fetchMonthlyWinCount(authorId)
 
   return {
     displayName: profile.display_name,

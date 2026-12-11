@@ -1,3 +1,4 @@
+import { cache } from 'react'
 import { createClient } from '@/lib/supabase/server'
 
 export type MonthlyCount = {
@@ -19,7 +20,8 @@ type RawPost = {
   journal: string | null
 }
 
-async function fetchRawPublishedPosts(): Promise<RawPost[]> {
+// 한 페이지를 그리는 동안 여러 번 불려도 DB에는 한 번만 물어보도록 cache로 감싼다
+const fetchRawPublishedPosts = cache(async (): Promise<RawPost[]> => {
   const supabase = await createClient()
   const { data, error } = await supabase
     .from('posts')
@@ -31,7 +33,7 @@ async function fetchRawPublishedPosts(): Promise<RawPost[]> {
     return []
   }
   return data ?? []
-}
+})
 
 async function fetchNameMap(authorIds: string[]): Promise<Map<string, string>> {
   const supabase = await createClient()
@@ -55,7 +57,7 @@ function monthKey(post: RawPost): string {
   return (post.published_at ?? post.created_at).slice(0, 7)
 }
 
-async function fetchMonthlyCounts(): Promise<MonthlyCount[]> {
+const fetchMonthlyCounts = cache(async (): Promise<MonthlyCount[]> => {
   const posts = await fetchRawPublishedPosts()
   const authorIds = [...new Set(posts.map((p) => p.author_id))]
   const nameMap = await fetchNameMap(authorIds)
@@ -70,7 +72,7 @@ async function fetchMonthlyCounts(): Promise<MonthlyCount[]> {
     const [month, authorId] = key.split('|')
     return { month, authorId, authorName: nameMap.get(authorId) ?? '알 수 없음', count }
   })
-}
+})
 
 export async function fetchCurrentMonthLeaderboard(): Promise<{ authorId: string; authorName: string; count: number }[]> {
   const all = await fetchMonthlyCounts()
