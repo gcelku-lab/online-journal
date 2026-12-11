@@ -1,27 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { S3Client, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3'
 import { createClient } from '@/lib/supabase/server'
+import { s3, BUCKET } from '@/lib/storage/s3'
 
 export const dynamic = 'force-dynamic'
-
-const s3 = new S3Client({
-  region: 'auto',
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
-  },
-})
 
 async function wipeUploadFolder(postId: string) {
   const prefix = `uploads/${postId}/`
   try {
     const listed = await s3.send(
-      new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET_NAME, Prefix: prefix })
+      new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix })
     )
     for (const obj of listed.Contents ?? []) {
       if (!obj.Key) continue
-      await s3.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: obj.Key }))
+      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: obj.Key }))
     }
   } catch (err) {
     console.error('업로드 폴더 정리 실패:', prefix, err)

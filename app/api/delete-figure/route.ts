@@ -1,37 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server'
-import {
-  S3Client,
-  DeleteObjectCommand,
-  ListObjectsV2Command,
-} from '@aws-sdk/client-s3'
+import { DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3'
+import { createClient } from '@/lib/supabase/server'
+import { s3, BUCKET, keyFromUrl } from '@/lib/storage/s3'
 
 export const dynamic = 'force-dynamic'
-
-const s3 = new S3Client({
-  region: 'auto',
-  endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-  credentials: {
-    accessKeyId: process.env.R2_ACCESS_KEY_ID ?? '',
-    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY ?? '',
-  },
-})
-
-/** 공개 URL에서 R2 객체 키를 뽑아낸다 */
-function keyFromUrl(url: string): string | null {
-  const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-  if (!base || !url.startsWith(base)) return null
-  const key = url.slice(base.length).replace(/^\//, '')
-  return key || null
-}
 
 async function deleteKeys(keys: string[]): Promise<number> {
   let deleted = 0
   for (const key of keys) {
     try {
-      await s3.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key }))
+      await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }))
       deleted++
     } catch (err) {
-      console.error('R2 객체 삭제 실패:', key, err)
+      console.error('저장소 파일 삭제 실패:', key, err)
     }
   }
   return deleted
@@ -39,34 +20,63 @@ async function deleteKeys(keys: string[]): Promise<number> {
 
 export async function POST(request: NextRequest) {
   try {
+    // 1) 로그인한 사람만 지울 수 있다
+    const supabase = await createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) {
+      return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+    }
+
     const body = await request.json()
     const urls: string[] = Array.isArray(body.urls) ? body.urls : []
     const prefix: string | undefined = body.prefix
     const keepUrls: string[] = Array.isArray(body.keepUrls) ? body.keepUrls : []
 
-    // 1) 명시적으로 지정된 URL 삭제 (크롭 figure)
-    const explicitKeys = urls
-      .map((u) => keyFromUrl(String(u)))
-      .filter((k): k is string => !!k)
+    // 2) 크롭 figure 삭제: 데이터베이스(figures 표)에 더 이상 없는 그림만 지운다
+    //    (편집 화면이 표에서 먼저 지운 뒤 이 요청을 보낸다.
+    //     아직 표에 남아 있는 그림은 다른 글이 쓰고 있을 수 있으니 건드리지 않는다)
+    const requested = urls.map((u) => String(u))
+    let explicitKeys: string[] = []
+    if (requested.length > 0) {
+      const { data: stillUsed } = await supabase
+        .from('figures')
+        .select('image_url')
+        .in('image_url', requested)
+      const used = new Set((stillUsed ?? []).map((r) => r.image_url as string))
+      explicitKeys = requested
+        .filter((u) => !used.has(u))
+        .map((u) => keyFromUrl(u))
+        .filter((k): k is string => !!k && k.startsWith('figures/'))
+    }
 
     let deleted = await deleteKeys(explicitKeys)
 
-    // 2) prefix 아래에서 본문에 없는 파일 정리 (업로드 이미지)
-    if (prefix && /^uploads\/[A-Za-z0-9-]+\/$/.test(prefix)) {
-      const keepKeys = new Set(
-        keepUrls.map((u) => keyFromUrl(String(u))).filter((k): k is string => !!k)
-      )
+    // 3) 본문 이미지 정리: "내 글"의 폴더에서 본문에 없는 파일만 지운다
+    const prefixMatch = typeof prefix === 'string' ? prefix.match(/^uploads\/([A-Za-z0-9-]+)\/$/) : null
+    if (prefixMatch) {
+      const { data: post } = await supabase
+        .from('posts')
+        .select('id')
+        .eq('id', prefixMatch[1])
+        .eq('author_id', user.id)
+        .maybeSingle()
 
-      const listed = await s3.send(
-        new ListObjectsV2Command({ Bucket: process.env.R2_BUCKET_NAME, Prefix: prefix })
-      )
+      if (post) {
+        const keepKeys = new Set(
+          keepUrls.map((u) => keyFromUrl(String(u))).filter((k): k is string => !!k)
+        )
 
-      const orphans = (listed.Contents ?? [])
-        .map((o) => o.Key)
-        .filter((k): k is string => !!k)
-        .filter((k) => !keepKeys.has(k))
+        const listed = await s3.send(
+          new ListObjectsV2Command({ Bucket: BUCKET, Prefix: prefix })
+        )
 
-      deleted += await deleteKeys(orphans)
+        const orphans = (listed.Contents ?? [])
+          .map((o) => o.Key)
+          .filter((k): k is string => !!k)
+          .filter((k) => !keepKeys.has(k))
+
+        deleted += await deleteKeys(orphans)
+      }
     }
 
     return NextResponse.json({ deleted })
